@@ -1,0 +1,38 @@
+# Semantic-release: publishes @psf/bitcoincashjs-lib on every push to master that
+# contains releasable conventional commits (feat:/fix:/perf:, BREAKING CHANGE).
+#
+# Required repo secret: NPM_TOKEN (npm automation token with publish rights to
+# the @psf scope). GITHUB_TOKEN is provided by Actions automatically.
+# Version derivation: conventional commits since the last vX.Y.Z git tag
+# (baseline realigned at v4.0.3 = the commit npm 4.0.3 was published from).
+
+name: Release
+
+on:
+  push:
+    branches:
+      - master
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  release:
+    name: semantic-release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install dependencies
+        run: npm ci
+      - name: Run semantic-release
+        run: npx semantic-release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
