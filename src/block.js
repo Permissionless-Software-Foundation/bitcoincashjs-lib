@@ -1,6 +1,5 @@
 var Buffer = require('safe-buffer').Buffer
 var bcrypto = require('./crypto')
-var fastMerkleRoot = require('merkle-lib/fastRoot')
 var typeforce = require('typeforce')
 var types = require('./types')
 var varuint = require('varuint-bitcoin')
@@ -149,7 +148,47 @@ Block.calculateTarget = function (bits) {
   return target
 }
 
-Block.calculateMerkleRoot = function (transactions) {
+// Merkle root computation with duplicate-hash (CVE-2026-107846) detection.
+//
+// merkle-lib's fastRoot (even in 2.0.11) pads odd levels by hashing the last
+// node with itself and never compares adjacent nodes, so a forged transaction
+// list containing adjacent duplicate hashes on some level can compute the same
+// root (and therefore the same block header hash / proof-of-work).
+//
+// This mirrors the upstream bitcoinjs-lib fix: an optional `mutated` out-param
+// ({ value: false }) is set to true when any pair of hashes WITHIN a level are
+// equal. Odd-node padding is explicitly NOT a mutation; only pairs where
+// i + 1 < length are compared.
+function fastMerkleRoot (values, digestFn, mutated) {
+  if (!Array.isArray(values)) throw TypeError('Expected values Array')
+  if (typeof digestFn !== 'function') throw TypeError('Expected digest Function')
+
+  var length = values.length
+  var results = values.slice()
+  if (mutated) mutated.value = false
+
+  while (length > 1) {
+    var j = 0
+    for (var i = 0; i < length; i += 2, ++j) {
+      var left = results[i]
+      var right = i + 1 === length ? left : results[i + 1]
+
+      // Odd-node padding is not a mutation; only compare pairs from this level.
+      if (mutated && i + 1 < length && Buffer.compare(left, right) === 0) {
+        mutated.value = true
+      }
+
+      results[j] = digestFn(Buffer.concat([left, right]))
+    }
+    length = j
+  }
+
+  return results[0]
+}
+
+// `mutated`, when supplied, receives { value: boolean } instead of throwing on a
+// mutated tree. Without it, a mutated tree throws a TypeError.
+Block.calculateMerkleRoot = function (transactions, mutated) {
   typeforce([{ getHash: types.Function }], transactions)
   if (transactions.length === 0) throw TypeError('Cannot compute merkle root for zero transactions')
 
@@ -157,13 +196,26 @@ Block.calculateMerkleRoot = function (transactions) {
     return transaction.getHash()
   })
 
-  return fastMerkleRoot(hashes, bcrypto.hash256)
+  var state = { value: false }
+  var merkleRoot = fastMerkleRoot(hashes, bcrypto.hash256, state)
+
+  if (mutated) {
+    mutated.value = state.value
+  } else if (state.value) {
+    throw TypeError('Cannot compute merkle root for mutated merkle tree (adjacent duplicate hashes)')
+  }
+
+  return merkleRoot
 }
 
 Block.prototype.checkMerkleRoot = function () {
   if (!this.transactions) return false
 
-  var actualMerkleRoot = Block.calculateMerkleRoot(this.transactions)
+  var mutated = { value: false }
+  var actualMerkleRoot = Block.calculateMerkleRoot(this.transactions, mutated)
+
+  if (mutated.value) return false
+
   return this.merkleRoot.compare(actualMerkleRoot) === 0
 }
 
