@@ -407,7 +407,12 @@ Transaction.prototype.hashForWitnessV0 = function (inIndex, prevOutScript, value
  * Hash transaction for signing a specific input for Bitcoin Cash.
  */
 Transaction.prototype.hashForCashSignature = function (inIndex, prevOutScript, inAmount, hashType) {
-  typeforce(types.tuple(types.UInt32, types.Buffer, /* types.UInt8 */ types.Number, types.maybe(types.UInt53)), arguments)
+  // NOTE: inAmount is only required for the BIP143-style (0x40) branch below.
+  // The legacy (non-BIP143) branch delegates to hashForSignature, which does
+  // not need the input value. Validate hashType as the 4th argument and allow
+  // a missing value here; the BIP143 branch still throws a clear error when
+  // the value is Null.
+  typeforce(types.tuple(types.UInt32, types.Buffer, types.maybe(types.UInt53), types.Number), arguments)
 
   // This function works the way it does because Bitcoin Cash
   // uses BIP143 as their replay protection, AND their algo
