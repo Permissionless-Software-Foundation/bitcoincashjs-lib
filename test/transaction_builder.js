@@ -109,6 +109,7 @@ describe('TransactionBuilder', function () {
     fixtures.valid.fromTransaction.forEach(function (f) {
       it('returns TransactionBuilder, with ' + f.description, function () {
         var tx = new Transaction()
+        if (f.version !== undefined) tx.version = f.version
 
         f.inputs.forEach(function (input) {
           var txHash2 = Buffer.from(input.txId, 'hex').reverse()
@@ -304,7 +305,8 @@ describe('TransactionBuilder', function () {
       txb.addInput('ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff', 1)
       txb.addOutput('1111111111111111111114oLvT2', 100000)
       txb.sign(0, keyPair)
-      assert.equal(txb.build().toHex(), '0100000001ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff010000002c0930060201000201000121030303030303030303030303030303030303030303030303030303030303030303ffffffff01a0860100000000001976a914000000000000000000000000000000000000000088ac00000000')
+      // TransactionBuilder defaults to tx version 2 in this fork (BCH).
+      assert.equal(txb.build().toHex(), '0200000001ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff010000002c0930060201000201000121030303030303030303030303030303030303030303030303030303030303030303ffffffff01a0860100000000001976a914000000000000000000000000000000000000000088ac00000000')
     })
 
     fixtures.invalid.sign.forEach(function (f) {
@@ -516,6 +518,10 @@ describe('TransactionBuilder', function () {
       var redeemScript = Buffer.from('002024376a0a9abab599d0e028248d48ebe817bc899efcffa1cd2984d67289daf5af', 'hex')
       var scriptPubKey = Buffer.from('a914b64f1a3eacc1c8515592a6f10457e8ff90e4db6a87', 'hex')
       var txb = new TransactionBuilder(network)
+      // This upstream witness vector was generated with bitcoinjs-lib's
+      // version 1 default; pin it explicitly (this fork defaults the builder
+      // to BCH tx version 2).
+      txb.setVersion(1)
       txb.addInput('a4696c4b0cd27ec2e173ab1fa7d1cc639a98ee237cec95a77ca7ff4145791529', 1, 0xffffffff, scriptPubKey)
       txb.addOutput(scriptPubKey, 99000)
       txb.sign(0, keyPair, redeemScript, null, 100000, witnessScript)
@@ -535,6 +541,9 @@ describe('TransactionBuilder', function () {
       var redeemScript = bscript.fromASM('OP_2 0479be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8 04c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee51ae168fea63dc339a3c58419466ceaeef7f632653266d0e1236431a950cfe52a 04f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9388f7b0f632de8140fe337e62a37f3566500a99934c2231b6cb9fd7584b8e672 OP_3 OP_CHECKMULTISIG')
 
       var tx = new Transaction()
+      // Upstream legacy-sighash vector: pin tx version 1 (this fork's
+      // Transaction default is version 2).
+      tx.version = 1
       tx.addInput(Buffer.from('cff58855426469d0ef16442ee9c644c4fb13832467bcbc3173168a7916f07149', 'hex'), 0, undefined, redeemScripSig)
       tx.addOutput(Buffer.from('76a914aa4d7985c57e011a8b3dd8e0e5a73aaef41629c588ac', 'hex'), 1000)
 
@@ -551,6 +560,9 @@ describe('TransactionBuilder', function () {
 
     it('should not classify blank scripts as nonstandard', function () {
       var tx = new TransactionBuilder()
+      // Upstream vector uses version 1 (this fork defaults the builder to
+      // BCH tx version 2).
+      tx.setVersion(1)
       tx.addInput('aa94ab02c182214f090e99a0d57021caffd0f195a81c24602b1028b130b63e31', 0)
 
       var incomplete = tx.buildIncomplete().toHex()

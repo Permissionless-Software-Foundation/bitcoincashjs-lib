@@ -178,6 +178,14 @@ function fixMultisigOrder (input, transaction, vin, value, bitcoinCash) {
   if (input.redeemScriptType !== scriptTypes.MULTISIG || !input.redeemScript) return
   if (input.pubKeys.length === input.signatures.length) return
 
+  // BCH (SIGHASH_FORKID/0x40) signatures cannot be verified or reordered
+  // without the input value (e.g. when importing a raw tx hex). Preserve
+  // their parsed order instead of dropping them.
+  if (value === undefined && input.signatures.some(function (signature) {
+    if (!Buffer.isBuffer(signature)) return false
+    return (ECSignature.parseScriptSignature(signature).hashType & Transaction.SIGHASH_BITCOINCASHBIP143) !== 0
+  })) return
+
   var unmatched = input.signatures.concat()
 
   input.signatures = input.pubKeys.map(function (pubKey) {
@@ -192,7 +200,9 @@ function fixMultisigOrder (input, transaction, vin, value, bitcoinCash) {
       // TODO: avoid O(n) hashForSignature
       var parsed = ECSignature.parseScriptSignature(signature)
       var hash
-      if (bitcoinCash) {
+      var isBitcoinCashSighash = bitcoinCash ||
+        (parsed.hashType & Transaction.SIGHASH_BITCOINCASHBIP143) !== 0
+      if (isBitcoinCashSighash) {
         hash = transaction.hashForCashSignature(vin, input.signScript, value, parsed.hashType)
       } else {
         if (input.witness) {
@@ -485,6 +495,13 @@ function TransactionBuilder (network, maximumFeeRate) {
   this.tx = new Transaction()
 }
 
+TransactionBuilder.prototype.setVersion = function (version) {
+  typeforce(types.UInt32, version)
+
+  // XXX: this might eventually become more complex depending on what the versions represent
+  this.tx.version = version
+}
+
 TransactionBuilder.prototype.setLockTime = function (locktime) {
   typeforce(types.UInt32, locktime)
 
@@ -504,6 +521,7 @@ TransactionBuilder.fromTransaction = function (transaction, network, bitcoinCash
   var txb = new TransactionBuilder(network)
 
   // Copy transaction fields
+  txb.setVersion(transaction.version)
   txb.setLockTime(transaction.locktime)
 
   // Copy outputs (done first to avoid signature invalidation)
@@ -670,10 +688,16 @@ function canSign (input) {
 }
 
 TransactionBuilder.prototype.sign = function (vin, keyPair, redeemScript, hashType, witnessValue, witnessScript, signatureAlgorithm) {
-  hashType = hashType | Transaction.SIGHASH_BITCOINCASHBIP143;
-
   if (!this.inputs[vin]) throw new Error('No input at index: ' + vin)
   hashType = hashType || Transaction.SIGHASH_ALL
+
+  // Do not allow signing with a keyPair for a different network.
+  if (keyPair.network && keyPair.network !== this.network &&
+      (keyPair.network.wif !== this.network.wif ||
+       keyPair.network.pubKeyHash !== this.network.pubKeyHash ||
+       keyPair.network.scriptHash !== this.network.scriptHash)) {
+    throw new TypeError('Inconsistent network')
+  }
 
   var input = this.inputs[vin]
 
@@ -696,18 +720,34 @@ TransactionBuilder.prototype.sign = function (vin, keyPair, redeemScript, hashTy
     if (!canSign(input)) throw Error(input.prevOutType + ' not supported')
   }
 
+  // BCH production signing: bch-js calls sign() with SIGHASH_ALL (plus the
+  // input value), relying on the fork to set the BCH BIP143/forkid bit. Keep
+  // forcing 0x40 for non-witness inputs whenever a value is supplied, or when
+  // the caller explicitly asks for BIP143 (0x40). Calls without a value and
+  // without 0x40 exercise the upstream bitcoinjs-lib legacy signing path (BCH
+  // itself never uses legacy sighash in production). Witness inputs without
+  // an explicit 0x40 keep upstream segwit signing semantics (BCH has no
+  // segwit).
+  var hasExplicitBitcoinCashSighash =
+    (hashType & Transaction.SIGHASH_BITCOINCASHBIP143) !== 0
+  var isBitcoinCashSighash = hasExplicitBitcoinCashSighash ||
+    (!input.witness && witnessValue !== undefined)
+  if (isBitcoinCashSighash) {
+    hashType = hashType | Transaction.SIGHASH_BITCOINCASHBIP143
+  }
+
   // ready to sign
-  // var signatureHash = this.tx.hashForCashSignature(vin, input.signScript, witnessValue, hashType)
-  var signatureHash = this.tx.hashForCashSignature(vin, input.signScript, witnessValue, hashType);
-  // if (this.bitcoinCash) {
-  //   signatureHash = this.tx.hashForCashSignature(vin, input.signScript, witnessValue, hashType)
-  // } else {
-  //   if (input.witness) {
-  //     signatureHash = this.tx.hashForWitnessV0(vin, input.signScript, witnessValue, hashType)
-  //   } else {
-  //     signatureHash = this.tx.hashForSignature(vin, input.signScript, hashType)
-  //   }
-  // }
+  var signatureHash
+  if (input.witness && !isBitcoinCashSighash) {
+    // Upstream segwit signing path (not used by BCH; BCH has no segwit).
+    signatureHash = this.tx.hashForWitnessV0(vin, input.signScript, witnessValue, hashType)
+  } else if (isBitcoinCashSighash) {
+    // BCH BIP143 (SIGHASH_FORKID/0x40) signing path.
+    signatureHash = this.tx.hashForCashSignature(vin, input.signScript, witnessValue, hashType)
+  } else {
+    // Legacy (non-BIP143) signing path, matching upstream bitcoinjs-lib 4.x.
+    signatureHash = this.tx.hashForSignature(vin, input.signScript, hashType)
+  }
 
   // enforce in order signing of public keys
   var signed = input.pubKeys.some(function (pubKey, i) {

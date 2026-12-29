@@ -166,7 +166,7 @@ function decompile(buffer) {
       i += d.size;
 
       // attempt to read too much data? empty script
-      // if (i + d.number > buffer.length) return []
+      if (i + d.number > buffer.length) return []
 
       var data = buffer.slice(i, i + d.number);
       i += d.number;
@@ -217,7 +217,7 @@ function fromASM(asm) {
     asm.split(" ").map(function(chunkStr) {
       // opcode?
       if (OPS[chunkStr] !== undefined) return OPS[chunkStr];
-      // typeforce(types.Hex, chunkStr)
+      typeforce(types.Hex, chunkStr)
 
       // data!
       return Buffer.from(chunkStr, "hex");

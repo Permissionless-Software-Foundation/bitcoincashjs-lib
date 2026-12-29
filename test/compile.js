@@ -23,7 +23,10 @@ describe('#compile', () => {
       Buffer.from("00000001", "hex")
     ]
 
-    const data = script.compile(scriptArr)
+    // SLP OP_RETURN scripts are not minimal-push compatible (e.g. the SLP
+    // token type byte 0x01 must remain a 1-byte data push, not OP_1), so the
+    // fork provides compile2() for non-minimal script compilation.
+    const data = script.compile2(scriptArr)
 
     // convert data to a hex string
     let str = ""

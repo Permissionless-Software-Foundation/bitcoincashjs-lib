@@ -17,6 +17,9 @@ function HDNode (keyPair, chainCode) {
   // web apps that use webpack. Somehow the keyPair comes through in a way that
   // is perfectly valid, but failes the type check.
   // typeforce(types.tuple('ECPair', types.Buffer256bit), arguments)
+  // Keep the chainCode validation (upstream 4.x semantics) while skipping the
+  // brittle ECPair class check above.
+  typeforce(types.tuple(function () { return true }, types.Buffer256bit), arguments)
 
   if (!keyPair.compressed) throw new TypeError('BIP32 only allows compressed keyPairs')
 
